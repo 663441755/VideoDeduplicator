@@ -50,7 +50,7 @@ struct GroupDetailView: View {
                     .clipShape(Capsule())
             }
 
-            Text("点击"播放"按钮可以预览视频内容")
+            Text("点击「播放」按钮可以预览视频内容")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
