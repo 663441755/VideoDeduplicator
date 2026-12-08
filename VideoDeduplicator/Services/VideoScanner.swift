@@ -95,18 +95,71 @@ final class VideoScanner: ObservableObject {
             status = .loadingAssets(current: idx + 1, total: assets.count)
         }
 
+        await finishScan(videos: videos, settings: settings)
+    }
+
+    // MARK: - 相册手动挑选（用户自选视频）
+
+    /// 只处理用户在相册里手动挑选的视频（按选择顺序）
+    func scanSelectedAssets(localIdentifiers: [String], settings: AppSettings) async {
+        guard !localIdentifiers.isEmpty else { return }
+
+        status = .requestingPermission
+        let auth = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard auth == .authorized || auth == .limited else {
+            status = .failed("相册权限被拒绝，请在设置中开启")
+            return
+        }
+
+        status = .loadingAssets(current: 0, total: localIdentifiers.count)
+
+        // 按 localIdentifier 取回 PHAsset，并保持用户选择顺序
+        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: localIdentifiers, options: nil)
+        var assetMap: [String: PHAsset] = [:]
+        fetch.enumerateObjects { asset, _, _ in assetMap[asset.localIdentifier] = asset }
+
+        var videos: [VideoItem] = []
+        videos.reserveCapacity(localIdentifiers.count)
+
+        for (idx, id) in localIdentifiers.enumerated() {
+            if let asset = assetMap[id] {
+                videos.append(VideoItem(
+                    assetID: asset.localIdentifier,
+                    fileName: asset.localIdentifier,
+                    asset: asset,
+                    duration: asset.duration,
+                    resolution: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
+                    createdAt: asset.creationDate ?? Date()
+                ))
+            }
+            status = .loadingAssets(current: idx + 1, total: localIdentifiers.count)
+        }
+
         currentVideos = videos
 
-        // 3. 哈希计算
+        guard videos.count >= 2 else {
+            status = .failed(videos.isEmpty ? "没有读取到所选视频，请重新选择" : "至少选择 2 个视频才能进行去重")
+            return
+        }
+
+        await finishScan(videos: videos, settings: settings)
+    }
+
+    /// 哈希 → 水印 → 去重 → 结果（各来源共用）
+    private func finishScan(videos input: [VideoItem], settings: AppSettings) async {
+        var videos = input
+        currentVideos = videos
+
+        // 哈希计算
         let samplingStrategy = mapSampling(settings.frameSamplingStrategy, count: settings.framesPerVideo)
         videos = await computeHashes(videos: videos, strategy: samplingStrategy)
 
-        // 4. 水印检测（可选）
+        // 水印检测（可选）
         if settings.autoDetectWatermark {
             videos = await detectWatermarks(videos: videos)
         }
 
-        // 5. 去重引擎
+        // 去重引擎
         let summary = await dedupEngine.deduplicate(
             videos: videos,
             threshold: settings.similarityThreshold,
@@ -116,7 +169,7 @@ final class VideoScanner: ObservableObject {
             }
         )
 
-        // 6. 自动生成发布清单（可选）
+        // 自动生成发布清单（可选）
         if settings.autoGenerateManifest {
             StorageService.shared.exportManifest(summary: summary, sourceTag: settings.defaultSourceTag)
         }
