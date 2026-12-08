@@ -4,13 +4,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # 每天 00:30 UTC = 北京时间 08:30（GitHub macOS runner 空闲时段）
+    - cron: '30 0 * * *'
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
