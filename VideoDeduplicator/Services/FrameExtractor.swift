@@ -28,17 +28,17 @@ actor FrameExtractor {
         reqOptions.isNetworkAccessAllowed = true
         reqOptions.deliveryMode = .fastFormat
 
-        let playerItem: AVPlayerItem = try await withCheckedThrowingContinuation { cont in
-            PHImageManager.default().requestPlayerItem(forVideo: asset, options: reqOptions) { item, err in
-                if let item = item {
-                    cont.resume(returning: item)
+        let avAsset: AVAsset = try await withCheckedThrowingContinuation { cont in
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: reqOptions) { avAsset, _, _ in
+                if let avAsset = avAsset {
+                    cont.resume(returning: avAsset)
                 } else {
-                    cont.resume(throwing: err ?? FrameError.assetLoadFailed)
+                    cont.resume(throwing: FrameError.assetLoadFailed)
                 }
             }
         }
 
-        return try await extract(from: playerItem.asset, strategy: strategy, progressHandler: progressHandler)
+        return try await extract(from: avAsset, strategy: strategy, progressHandler: progressHandler)
     }
 
     /// 从文件 URL 计算帧哈希
@@ -80,7 +80,8 @@ actor FrameExtractor {
 
         for time in sampleTimes {
             do {
-                let cgImage = try await generator.image(at: time)
+                let frame = try await generator.image(at: time)
+                let cgImage = frame.image
 
                 // 计算 pHash
                 if let hash = PerceptualHasher.hash(from: cgImage) {
