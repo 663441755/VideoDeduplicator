@@ -92,10 +92,10 @@ final class StorageService {
                     id: group.id.uuidString,
                     similarity: group.similarityScore,
                     recommendedKeepID: group.recommendedKeepID?.uuidString,
-                    videos: group.videos.map { videoJSON($0) }
+                    videos: group.videos.map { videoExport($0) }
                 )
             },
-            uniqueVideos: summary.uniqueVideos.map { videoJSON($0) }
+            uniqueVideos: summary.uniqueVideos.map { videoExport($0) }
         )
 
         do {
@@ -181,22 +181,34 @@ final class StorageService {
         return s
     }
 
-    private func videoJSON(_ v: VideoItem) -> [String: Any] {
-        [
-            "id": v.id.uuidString,
-            "fileName": v.fileName,
-            "duration": v.duration,
-            "resolution": "\(Int(v.resolution.width))x\(Int(v.resolution.height))",
-            "fileSize": v.fileSize,
-            "sourcePlatform": v.sourcePlatform?.rawValue ?? "",
-            "watermark": v.watermarkStatus.rawValue,
-            "keepDecision": v.keepDecision.rawValue,
-            "createdAt": ISO8601DateFormatter().string(from: v.createdAt)
-        ]
+    private func videoExport(_ v: VideoItem) -> VideoExport {
+        VideoExport(
+            id: v.id.uuidString,
+            fileName: v.fileName,
+            duration: v.duration,
+            resolution: "\(Int(v.resolution.width))x\(Int(v.resolution.height))",
+            fileSize: v.fileSize,
+            sourcePlatform: v.sourcePlatform?.rawValue ?? "",
+            watermark: v.watermarkStatus.rawValue,
+            keepDecision: v.keepDecision.rawValue,
+            createdAt: ISO8601DateFormatter().string(from: v.createdAt)
+        )
     }
 }
 
 // MARK: - 导出模型
+
+struct VideoExport: Codable {
+    let id: String
+    let fileName: String
+    let duration: Double
+    let resolution: String
+    let fileSize: Int64
+    let sourcePlatform: String
+    let watermark: String
+    let keepDecision: String
+    let createdAt: String
+}
 
 struct ScanExport: Codable {
     let timestamp: String
@@ -207,36 +219,12 @@ struct ScanExport: Codable {
     let estimatedSavingsBytes: Int64
     let deduplicationRate: Double
     let groups: [GroupExport]
-    let uniqueVideos: [[String: AnyCodable]]
+    let uniqueVideos: [VideoExport]
 }
 
 struct GroupExport: Codable {
     let id: String
     let similarity: Double
     let recommendedKeepID: String?
-    let videos: [[String: AnyCodable]]
-}
-
-/// 简易 AnyCodable（避免引入第三方库）
-struct AnyCodable: Codable {
-    let value: Any
-
-    init(_ value: Any) { self.value = value }
-
-    init(from decoder: Decoder) throws {
-        if let v = try? decoder.singleValueContainer().decode(String.self) { value = v }
-        else if let v = try? decoder.singleValueContainer().decode(Double.self) { value = v }
-        else if let v = try? decoder.singleValueContainer().decode(Int.self) { value = v }
-        else if let v = try? decoder.singleValueContainer().decode(Bool.self) { value = v }
-        else { value = "" }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        if let v = value as? String { try c.encode(v) }
-        else if let v = value as? Double { try c.encode(v) }
-        else if let v = value as? Int { try c.encode(v) }
-        else if let v = value as? Bool { try c.encode(v) }
-        else { try c.encode(String(describing: value)) }
-    }
+    let videos: [VideoExport]
 }
