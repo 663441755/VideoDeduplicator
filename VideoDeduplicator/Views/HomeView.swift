@@ -109,7 +109,7 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("从相册选择视频")
                             .font(.headline)
-                        Text("自己挑选要去重的视频 · 不需要全库扫描")
+                        Text("多选搬运素材 · 自动识别重复版本")
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.75))
                     }
@@ -141,21 +141,6 @@ struct HomeView: View {
                     }
                 }
             }
-
-            // 可选：全库扫描（低强调）
-            Button {
-                Task { @MainActor in
-                    await scanner.scanAllFromLibrary(settings: settings)
-                    if case .completed = scanner.status {
-                        showResults = true
-                    }
-                }
-            } label: {
-                Text("或者扫描相册全部视频")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            .disabled(scanner.status.isRunning)
 
             // 次要按钮：导入文件 / 打开结果 / 设置
             HStack(spacing: 12) {
