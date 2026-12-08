@@ -141,7 +141,7 @@ final class ThumbnailLoader: ObservableObject {
             ) { image, info in
                 if let image = image {
                     cont.resume(returning: image)
-                } else if let error = info?[.error] as? Error {
+                } else if let error = info?[PHImageErrorKey] as? Error {
                     cont.resume(throwing: error)
                 }
             }
@@ -153,8 +153,8 @@ final class ThumbnailLoader: ObservableObject {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = targetSize
-        let cgImage = try await generator.image(at: .zero)
-        return UIImage(cgImage: cgImage)
+        let frame = try await generator.image(at: .zero)
+        return UIImage(cgImage: frame.image)
     }
 }
 
