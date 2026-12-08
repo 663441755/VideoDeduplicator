@@ -3,7 +3,7 @@ import AVFoundation
 import Photos
 
 /// 搬运视频条目 — 完整元数据 + 状态
-struct VideoItem: Identifiable, Hashable {
+struct VideoItem: Identifiable {
     let id: UUID
     let assetID: String            // PHAsset.localIdentifier 或文件路径
     var fileName: String
