@@ -3,35 +3,20 @@ name: Build IPA
 on:
   push:
     branches: [main]
-  workflow_dispatch:  # 也可以手动触发
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-14  # Apple Silicon M1 Mac runner
+    runs-on: macos-13
     timeout-minutes: 30
-
     steps:
-      # === Step 1: 拉代码 ===
       - uses: actions/checkout@v4
-
-      # === Step 2: 装 XcodeGen（自动生成 .xcodeproj）===
       - name: Install XcodeGen
         run: brew install xcodegen
-
       - name: Generate Xcode Project
         run: xcodegen generate
-
-      # === Step 3: 确认 Xcode 版本 ===
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-
       - name: Xcode Version
         run: xcodebuild -version
-
-      # === Step 4: 清理 + Archive ===
-      - name: Clean
-        run: xcodebuild clean -project VideoDeduplicator.xcodeproj -scheme VideoDeduplicator -configuration Release
-
       - name: Archive
         run: |
           xcodebuild archive \
@@ -42,58 +27,35 @@ jobs:
             -destination 'generic/platform=iOS' \
             -CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee ~/Desktop/build.log
-
-      # === Step 5: Export IPA（无签名，带 entitlements）===
       - name: Export IPA
         run: |
-          # 无签名 ExportOptions.plist
           cat > ~/Desktop/ExportOptions.plist << 'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>method</key>
-              <string>development</string>
-              <key>signingStyle</key>
-              <string>manual</string>
-              <key>signingCertificate</key>
-              <string>-</string>
-              <key>provisioningProfiles</key>
-              <dict/>
-              <key>teamID</key>
-              <string>-</string>
-          </dict>
-          </plist>
+          <plist version="1.0"><dict>
+            <key>method</key><string>development</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>-</string>
+            <key>provisioningProfiles</key><dict/>
+            <key>teamID</key><string>-</string>
+          </dict></plist>
           EOF
-
           xcodebuild -exportArchive \
             -archivePath ~/Desktop/VDarchive.xcarchive \
             -exportPath ~/Desktop/Export \
             -exportOptionsPlist ~/Desktop/ExportOptions.plist \
-            -allowProvisioningUpdates \
-            -CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee ~/Desktop/export.log
-
+            -CODE_SIGNING_ALLOWED=NO 2>&1 | tee ~/Desktop/export.log
           ls -la ~/Desktop/Export/
-
-      # === Step 6: 收集产物 ===
-      - name: Find IPA
-        run: find ~/Desktop/Export -name "*.ipa" -print
-
       - uses: actions/upload-artifact@v4
         with:
           name: VideoDeduplicator-unsigned
           path: ~/Desktop/Export/*.ipa
           if-no-files-found: error
           retention-days: 30
-
-      # === Step 7: 同时也存一份 dSYM（符号表，方便排查崩溃）===
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: build-logs
-          path: |
-            ~/Desktop/build.log
-            ~/Desktop/export.log
+          path: ~/Desktop/*.log
           if-no-files-found: ignore
           retention-days: 30
