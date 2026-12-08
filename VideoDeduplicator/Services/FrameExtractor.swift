@@ -15,15 +15,21 @@ enum FrameSamplingStrategy {
     case perceptual(count: Int)
 }
 
-/// 帧提取器 — 从 AVAsset 中抽取帧并计算 pHash
+/// 单帧的多路签名
+struct FrameSignature {
+    var hash: UInt64        // 64bit DCT pHash
+    var feature: [Float]    // Vision FeaturePrint（提取失败时为空数组）
+}
+
+/// 帧提取器 — 从 AVAsset 中抽取帧并计算 pHash / FeaturePrint
 actor FrameExtractor {
 
     // MARK: - 主入口
 
-    /// 从 PHAsset 计算帧哈希
+    /// 从 PHAsset 计算帧签名
     func extractFromPHAsset(_ asset: PHAsset,
                             strategy: FrameSamplingStrategy,
-                            progressHandler: ((Double) -> Void)? = nil) async throws -> [UInt64] {
+                            progressHandler: ((Double) -> Void)? = nil) async throws -> [FrameSignature] {
         let reqOptions = PHVideoRequestOptions()
         reqOptions.isNetworkAccessAllowed = true
         reqOptions.deliveryMode = .fastFormat
@@ -41,10 +47,10 @@ actor FrameExtractor {
         return try await extract(from: avAsset, strategy: strategy, progressHandler: progressHandler)
     }
 
-    /// 从文件 URL 计算帧哈希
+    /// 从文件 URL 计算帧签名
     func extractFromFile(_ url: URL,
                          strategy: FrameSamplingStrategy,
-                         progressHandler: ((Double) -> Void)? = nil) async throws -> [UInt64] {
+                         progressHandler: ((Double) -> Void)? = nil) async throws -> [FrameSignature] {
         let asset = AVURLAsset(url: url)
         return try await extract(from: asset, strategy: strategy, progressHandler: progressHandler)
     }
@@ -53,7 +59,7 @@ actor FrameExtractor {
 
     private func extract(from asset: AVAsset,
                          strategy: FrameSamplingStrategy,
-                         progressHandler: ((Double) -> Void)?) async throws -> [UInt64] {
+                         progressHandler: ((Double) -> Void)?) async throws -> [FrameSignature] {
         // 确认有视频轨道
         guard let track = asset.tracks(withMediaType: .video).first else {
             throw FrameError.noVideoTrack
@@ -72,8 +78,8 @@ actor FrameExtractor {
         generator.requestedTimeToleranceAfter = .zero
         generator.requestedTimeToleranceBefore = .zero
 
-        var hashes = [UInt64]()
-        hashes.reserveCapacity(sampleTimes.count)
+        var signatures = [FrameSignature]()
+        signatures.reserveCapacity(sampleTimes.count)
 
         var processed = 0
         let total = sampleTimes.count
@@ -81,12 +87,17 @@ actor FrameExtractor {
         for time in sampleTimes {
             do {
                 let frame = try await generator.image(at: time)
-                let cgImage = frame.image
 
-                // 计算 pHash
-                if let hash = PerceptualHasher.hash(from: cgImage) {
-                    hashes.append(hash)
+                // 关键一步：先裁掉黑边/字幕条，再算哈希与特征
+                let prepared = ImagePreprocessor.cropBlackBars(frame.image)
+
+                guard let hash = PerceptualHasher.hash(from: prepared) else {
+                    processed += 1
+                    progressHandler?(Double(processed) / Double(total))
+                    continue
                 }
+                let feature = VisionFeatureExtractor.feature(from: prepared) ?? []
+                signatures.append(FrameSignature(hash: hash, feature: feature))
             } catch {
                 // 跳过抽帧失败的时间点（关键帧策略在非关键帧位置会失败）
                 continue
@@ -97,10 +108,10 @@ actor FrameExtractor {
 
         // 感知策略：再过滤一遍相似帧
         if case .perceptual = strategy {
-            hashes = self.filterPerceptually(hashes, minSimilarity: 0.85)
+            signatures = self.filterPerceptually(signatures, minSimilarity: 0.85)
         }
 
-        return hashes
+        return signatures
     }
 
     // MARK: - 采样时间计算
@@ -135,18 +146,18 @@ actor FrameExtractor {
     }
 
     /// 感知去重：去掉与前一帧过于相似的帧（同 0.85 以上的相似度 → 只保留第一帧）
-    private func filterPerceptually(_ hashes: [UInt64], minSimilarity: Double) -> [UInt64] {
-        guard !hashes.isEmpty else { return [] }
+    private func filterPerceptually(_ signatures: [FrameSignature], minSimilarity: Double) -> [FrameSignature] {
+        guard !signatures.isEmpty else { return [] }
 
-        var result = [UInt64]()
-        for h in hashes {
+        var result = [FrameSignature]()
+        for sig in signatures {
             if let last = result.last {
-                let sim = PerceptualHasher.similarity(h, last)
+                let sim = PerceptualHasher.similarity(sig.hash, last.hash)
                 if sim < minSimilarity {
-                    result.append(h)
+                    result.append(sig)
                 }
             } else {
-                result.append(h)
+                result.append(sig)
             }
         }
         return result
