@@ -97,13 +97,13 @@ final class VideoScanner: ObservableObject {
 
         currentVideos = videos
 
-        // 3. 哈希计算（并发批处理，限制并发数为 3 避免内存 OOM）
+        // 3. 哈希计算
         let samplingStrategy = mapSampling(settings.frameSamplingStrategy, count: settings.framesPerVideo)
-        await computeHashes(for: &videos, strategy: samplingStrategy, maxConcurrency: 3)
+        videos = await computeHashes(videos: videos, strategy: samplingStrategy)
 
         // 4. 水印检测（可选）
         if settings.autoDetectWatermark {
-            await detectWatermarks(for: &videos)
+            videos = await detectWatermarks(videos: videos)
         }
 
         // 5. 去重引擎
@@ -160,10 +160,10 @@ final class VideoScanner: ObservableObject {
         currentVideos = videos
 
         let samplingStrategy = mapSampling(settings.frameSamplingStrategy, count: settings.framesPerVideo)
-        await computeHashes(for: &videos, strategy: samplingStrategy, maxConcurrency: 3)
+        videos = await computeHashes(videos: videos, strategy: samplingStrategy)
 
         if settings.autoDetectWatermark {
-            await detectWatermarks(for: &videos)
+            videos = await detectWatermarks(videos: videos)
         }
 
         let summary = await dedupEngine.deduplicate(
@@ -190,65 +190,46 @@ final class VideoScanner: ObservableObject {
         }
     }
 
-    /// 限制并发的批处理哈希
-    private func computeHashes(for videos: inout [VideoItem], strategy: FrameSamplingStrategy, maxConcurrency: Int) async {
-        var activeTasks: [Int: Task<Void, Never>] = [:]
-        let semaphore = AsyncThrowingSemaphore(value: maxConcurrency)
-
+    /// 逐个计算帧哈希，返回更新后的数组
+    private func computeHashes(videos: [VideoItem], strategy: FrameSamplingStrategy) async -> [VideoItem] {
+        var results = videos
         for (idx, video) in videos.enumerated() {
-            await semaphore.wait()
-
-            let task = Task { [weak self] in
-                defer { Task { try? await semaphore.signal() } }
-                guard let self = self else { return }
-
-                Task { @MainActor in
-                    self.status = .hashing(current: idx + 1, total: videos.count, videoName: video.fileName)
-                    videos[idx].processingStatus = .hashing
+            status = .hashing(current: idx + 1, total: videos.count, videoName: video.fileName)
+            results[idx].processingStatus = .hashing
+            do {
+                let hashes: [UInt64]
+                if let phAsset = video.asset {
+                    hashes = try await extractor.extractFromPHAsset(phAsset, strategy: strategy)
+                } else if let url = video.fileURL {
+                    hashes = try await extractor.extractFromFile(url, strategy: strategy)
+                } else {
+                    results[idx].processingStatus = .error
+                    continue
                 }
-
-                do {
-                    let hashes: [UInt64]
-                    if let phAsset = video.asset {
-                        hashes = try await self.extractor.extractFromPHAsset(phAsset, strategy: strategy)
-                    } else if let url = video.fileURL {
-                        hashes = try await self.extractor.extractFromFile(url, strategy: strategy)
-                    } else {
-                        return
-                    }
-
-                    Task { @MainActor in
-                        videos[idx].frameHashes = hashes
-                        videos[idx].representativeHash = hashes.first ?? 0
-                        videos[idx].processingStatus = .hashed
-                    }
-                } catch {
-                    Task { @MainActor in
-                        videos[idx].processingStatus = .error
-                    }
-                }
+                results[idx].frameHashes = hashes
+                results[idx].representativeHash = hashes.first ?? 0
+                results[idx].processingStatus = .hashed
+            } catch {
+                results[idx].processingStatus = .error
             }
-            activeTasks[idx] = task
         }
-
-        // 等待所有任务完成
-        for (_, task) in activeTasks {
-            await task.value
-        }
+        return results
     }
 
-    private func detectWatermarks(for videos: inout [VideoItem]) async {
+    private func detectWatermarks(videos: [VideoItem]) async -> [VideoItem] {
+        var results = videos
         for (idx, video) in videos.enumerated() {
             status = .watermarkDetecting(current: idx + 1, total: videos.count)
             do {
                 let asset = try await loadAVAsset(for: video)
-                let (status, platform) = await watermarkDetector.detect(video: video, asset: asset)
-                videos[idx].watermarkStatus = status
-                videos[idx].sourcePlatform = platform
+                let (wmStatus, platform) = await watermarkDetector.detect(video: video, asset: asset)
+                results[idx].watermarkStatus = wmStatus
+                results[idx].sourcePlatform = platform
             } catch {
                 continue
             }
         }
+        return results
     }
 
     private func loadAVAsset(for video: VideoItem) async throws -> AVAsset {
@@ -304,32 +285,9 @@ final class VideoScanner: ObservableObject {
         currentVideos = []
         lastSummary = nil
     }
-}
 
-// MARK: - 简易异步信号量
-
-actor AsyncThrowingSemaphore {
-    private var value: Int
-    private var waiters: [CheckedContinuation<Void, Error>] = []
-
-    init(value: Int) { self.value = value }
-
-    func wait() async throws {
-        if value > 0 {
-            value -= 1
-        } else {
-            try await withCheckedThrowingContinuation { cont in
-                waiters.append(cont)
-            }
-        }
-    }
-
-    func signal() {
-        if let w = waiters.first {
-            waiters.removeFirst()
-            w.resume()
-        } else {
-            value += 1
-        }
+    /// 对外报告失败（供视图层调用）
+    func reportFailure(_ message: String) {
+        status = .failed(message)
     }
 }
