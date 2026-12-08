@@ -8,12 +8,12 @@ on:
 jobs:
   build:
     runs-on: macos-13
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate Xcode Project
+      - name: Generate Project
         run: xcodegen generate
       - name: Xcode Version
         run: xcodebuild -version
@@ -29,7 +29,7 @@ jobs:
             2>&1 | tee ~/Desktop/build.log
       - name: Export IPA
         run: |
-          cat > ~/Desktop/ExportOptions.plist << 'EOF'
+          cat > ~/Desktop/ExportOptions.plist << 'PLISTEOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
@@ -39,7 +39,7 @@ jobs:
             <key>provisioningProfiles</key><dict/>
             <key>teamID</key><string>-</string>
           </dict></plist>
-          EOF
+          PLISTEOF
           xcodebuild -exportArchive \
             -archivePath ~/Desktop/VDarchive.xcarchive \
             -exportPath ~/Desktop/Export \
