@@ -96,7 +96,53 @@ struct HomeView: View {
 
     private var actionButtons: some View {
         VStack(spacing: 14) {
-            // 主要按钮：扫描全部相册
+            // 主要入口：自己在相册里挑视频
+            PhotosPicker(
+                selection: $photoPickerItems,
+                maxSelectionCount: nil,
+                matching: .videos,
+                photoLibrary: .shared()
+            ) {
+                HStack {
+                    Image(systemName: "photo.badge.checkmark")
+                        .font(.system(size: 22))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("从相册选择视频")
+                            .font(.headline)
+                        Text("自己挑选要去重的视频 · 不需要全库扫描")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    Spacer()
+                    if scanner.status.isRunning {
+                        ProgressView()
+                            .tint(.white)
+                    }
+                }
+                .padding()
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(LinearGradient(
+                            colors: [.purple.opacity(0.85), .blue.opacity(0.75)],
+                            startPoint: .leading, endPoint: .trailing
+                        ))
+                )
+                .foregroundStyle(.white)
+            }
+            .disabled(scanner.status.isRunning)
+            .onChange(of: photoPickerItems) { newItems in
+                guard !newItems.isEmpty else { return }
+                let ids = newItems.compactMap { $0.itemIdentifier }
+                photoPickerItems = []
+                Task { @MainActor in
+                    await scanner.scanSelectedAssets(localIdentifiers: ids, settings: settings)
+                    if case .completed = scanner.status {
+                        showResults = true
+                    }
+                }
+            }
+
+            // 可选：全库扫描（低强调）
             Button {
                 Task { @MainActor in
                     await scanner.scanAllFromLibrary(settings: settings)
@@ -105,32 +151,11 @@ struct HomeView: View {
                     }
                 }
             } label: {
-                HStack {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 22))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("扫描相册全部视频")
-                            .font(.headline)
-                        Text("识别重复 · 标记水印 · 自动分组")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if scanner.status.isRunning {
-                        ProgressView()
-                    }
-                }
-                .padding()
-                .background(
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(LinearGradient(
-                            colors: [.purple.opacity(0.8), .blue.opacity(0.7)],
-                            startPoint: .leading, endPoint: .trailing
-                        ))
-                )
-                .foregroundStyle(.white)
-                .disabled(scanner.status.isRunning)
+                Text("或者扫描相册全部视频")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
+            .disabled(scanner.status.isRunning)
 
             // 次要按钮：导入文件 / 打开结果 / 设置
             HStack(spacing: 12) {
