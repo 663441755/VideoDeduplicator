@@ -238,9 +238,9 @@ final class VideoScanner: ObservableObject {
             return try await withCheckedThrowingContinuation { cont in
                 let opts = PHVideoRequestOptions()
                 opts.isNetworkAccessAllowed = true
-                PHImageManager.default().requestAVAsset(forVideo: phAsset, options: opts) { asset, _, err in
-                    if let asset = asset { cont.resume(returning: asset) }
-                    else { cont.resume(throwing: err ?? NSError(domain: "load", code: 1)) }
+                PHImageManager.default().requestAVAsset(forVideo: phAsset, options: opts) { avAsset, _, _ in
+                    if let avAsset = avAsset { cont.resume(returning: avAsset) }
+                    else { cont.resume(throwing: NSError(domain: "load", code: 1)) }
                 }
             }
         }
