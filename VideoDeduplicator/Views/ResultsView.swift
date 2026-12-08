@@ -69,7 +69,7 @@ struct ResultsView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将从相册中移除 \(itemsToDeleteCount) 个重复视频，\nsummary.estimatedSavingsText)")
+                Text("将从相册中移除 \(itemsToDeleteCount) 个重复视频，释放约 \(summary.estimatedSavingsText)")
             }
             .alert("智能标记完成", isPresented: $showAutoMarkAlert) {
                 Button("好") {}
@@ -77,7 +77,7 @@ struct ResultsView: View {
                 Text("已根据「\(settings.keepStrategy.displayName)」策略\n自动为每组推荐保留项")
             }
             .sheet(item: $selectedGroup) { group in
-                GroupDetailView(group: $group)
+                GroupDetailView(group: .constant(group))
                     .environmentObject(settings)
             }
             .sheet(isPresented: $showExportSheet) {
@@ -234,6 +234,7 @@ struct ResultsView: View {
         }.count
     }
 
+    @MainActor
     private func performDeletions() async {
         isDeleting = true
         defer { isDeleting = false }
@@ -241,18 +242,18 @@ struct ResultsView: View {
         // 先应用自动标记（如果还没标记的话）
         scanner.autoMarkDeletions(in: &summary)
 
+        let toRemoveIDs = Set(summary.duplicateGroups.flatMap { g in
+            g.videos.filter { $0.keepDecision == .remove }.map { $0.id }
+        })
+
         do {
             let count = try await scanner.performDeletions(in: summary)
-            // 重新计算 summary
-            let removed = summary.duplicateGroups.flatMap { $0.videos.filter { $0.keepDecision == .remove } }
-            summary.totalScanned -= count
-            summary.duplicateGroups.removeAll { g in
-                // 移除已经删除的视频
-                let remaining = g.videos.filter { !removed.map(\.id).contains($0.id) }
-                return remaining.count < 2  // 少于 2 个的组不再是重复组
+            summary.duplicateGroups = summary.duplicateGroups.compactMap { group -> DuplicateGroup? in
+                var g = group
+                g.videos.removeAll { toRemoveIDs.contains($0.id) }
+                return g.videos.count >= 2 ? g : nil
             }
-            // 简单更新状态
-            // 实际生产中应该重新 deduplicate，但这里简化处理
+            summary.totalScanned = max(0, summary.totalScanned - count)
         } catch {
             // 权限或其他错误
         }
