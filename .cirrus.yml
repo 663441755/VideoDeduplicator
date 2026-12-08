@@ -1,0 +1,63 @@
+# Cirrus CI — 免费 macOS Apple Silicon 编译
+# 1. 打开 https://cirrus-ci.com 用 GitHub 登录授权
+# 2. 到 https://github.com/apps/cirrus-ci-community 安装这个 repo
+# 3. push 一下就会自动触发 Cirrus 编译，产物在 Cirrus 页面下载
+
+task:
+  name: Build IPA
+  macos_instance:
+    image: ghcr.io/cirruslabs/macos-sonoma-xcode-15:latest
+
+  env:
+    CIRRUS_CLONE_DEPTH: 1
+
+  # 缓存 XcodeGen 避免每次装
+  cache_boot_script:
+    - brew install xcodegen
+
+  build_script:
+    - xcodegen generate
+    - xcodebuild -version
+    - xcodebuild archive
+        -project VideoDeduplicator.xcodeproj
+        -scheme VideoDeduplicator
+        -configuration Release
+        -archivePath $HOME/VDarchive.xcarchive
+        -destination 'generic/platform=iOS'
+        -CODE_SIGNING_ALLOWED=NO
+
+  export_script:
+    - |
+      cat > ExportOptions.plist << 'EOF'
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0"><dict>
+        <key>method</key><string>development</string>
+        <key>signingStyle</key><string>manual</string>
+        <key>signingCertificate</key><string>-</string>
+        <key>provisioningProfiles</key><dict/>
+        <key>teamID</key><string>-</string>
+      </dict></plist>
+      EOF
+    - xcodebuild -exportArchive
+        -archivePath $HOME/VDarchive.xcarchive
+        -exportPath $HOME/Export
+        -exportOptionsPlist ExportOptions.plist
+        -CODE_SIGNING_ALLOWED=NO
+
+  # 收集产物到 Downloads
+  collect_artifacts_script:
+    - mkdir -p $CIRRUS_WORKING_DIR/artifacts
+    - cp $HOME/Export/*.ipa $CIRRUS_WORKING_DIR/artifacts/ 2>/dev/null || echo "No IPA found!"
+    - ls -la $CIRRUS_WORKING_DIR/artifacts/
+
+  always:
+    ipa_artifact:
+      path: artifacts/*.ipa
+      type: ARTIFACT
+    build_logs_artifact:
+      path: $CIRRUS_WORKING_DIR/artifacts/
+      type: LOG
+
+  auto_cancellation: true
+  allow_failures: false
