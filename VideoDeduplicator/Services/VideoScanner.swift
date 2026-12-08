@@ -60,44 +60,6 @@ final class VideoScanner: ObservableObject {
     private let dedupEngine = DeduplicationEngine()
     private let watermarkDetector = WatermarkDetector()
 
-    // MARK: - 主扫描流程（相册来源）
-
-    /// 扫描相册中所有视频
-    func scanAllFromLibrary(settings: AppSettings) async {
-        // 1. 请求权限
-        status = .requestingPermission
-        let auth = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard auth == .authorized || auth == .limited else {
-            status = .failed("相册权限被拒绝，请在设置中开启")
-            return
-        }
-
-        // 2. 加载相册视频资产
-        let fetchResult = PHAsset.fetchAssets(with: .video, options: nil)
-        var assets: [PHAsset] = []
-        fetchResult.enumerateObjects { asset, _, _ in assets.append(asset) }
-
-        status = .loadingAssets(current: 0, total: assets.count)
-
-        var videos: [VideoItem] = []
-        videos.reserveCapacity(assets.count)
-
-        for (idx, asset) in assets.enumerated() {
-            let v = VideoItem(
-                assetID: asset.localIdentifier,
-                fileName: asset.localIdentifier,
-                asset: asset,
-                duration: asset.duration,
-                resolution: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                createdAt: asset.creationDate ?? Date()
-            )
-            videos.append(v)
-            status = .loadingAssets(current: idx + 1, total: assets.count)
-        }
-
-        await finishScan(videos: videos, settings: settings)
-    }
-
     // MARK: - 相册手动挑选（用户自选视频）
 
     /// 只处理用户在相册里手动挑选的视频（按选择顺序）
