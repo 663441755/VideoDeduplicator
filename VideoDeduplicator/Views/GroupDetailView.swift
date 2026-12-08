@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import Photos
 
 /// 重复组详情页 — 横向对比每个视频
 struct GroupDetailView: View {
@@ -117,7 +118,7 @@ struct GroupDetailView: View {
                 Text("两两相似度")
                     .font(.headline)
 
-                ForEach(group.pairSimilarities.prefix(6), id: \.self) { pair in
+                ForEach(Array(group.pairSimilarities.prefix(6).enumerated()), id: \.offset) { _, pair in
                     HStack {
                         if let a = group.videos.first(where: { $0.id == pair.0 }),
                            let b = group.videos.first(where: { $0.id == pair.1 }) {
