@@ -34,8 +34,8 @@ actor WatermarkDetector {
 
         for time in sampleTimes {
             do {
-                let image = try await generator.image(at: time)
-                let (hasWM, platform) = analyzeFrame(image, resolution: video.resolution)
+                let frame = try await generator.image(at: time)
+                let (hasWM, platform) = analyzeFrame(frame.image, resolution: video.resolution)
                 if hasWM { watermarkCount += 1 }
                 if let p = platform {
                     platformVotes[p, default: 0] += 1
