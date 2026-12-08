@@ -57,7 +57,7 @@ struct HomeView: View {
                         await scanner.scanFromFiles(urls: urls, settings: settings)
                         showResults = true
                     case .failure(let err):
-                        scanner.status = .failed(err.localizedDescription)
+                        scanner.reportFailure(err.localizedDescription)
                     }
                 }
             }
