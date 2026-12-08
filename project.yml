@@ -10,16 +10,15 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: App
-      - path: Models
-      - path: Services
-      - path: Views
+      - path: VideoDeduplicator/App
+      - path: VideoDeduplicator/Models
+      - path: VideoDeduplicator/Services
+      - path: VideoDeduplicator/Views
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yourcompany.videodedup
         PRODUCT_NAME: VideoDeduplicator
-        INFOPLIST_FILE: Resources/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Resources/Entitlements.plist
+        INFOPLIST_FILE: VideoDeduplicator/Resources/Info.plist
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: "NO"
@@ -27,5 +26,6 @@ targets:
         GENERATE_INFOPLIST_FILE: "NO"
         SUPPORTS_MACCATALYST: "NO"
         ENABLE_BITCODE: "NO"
-        SWIFT_VERSION: "5.9"
+        SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
