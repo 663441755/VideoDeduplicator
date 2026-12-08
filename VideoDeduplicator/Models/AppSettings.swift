@@ -6,8 +6,8 @@ import SwiftUI
 final class AppSettings: ObservableObject {
 
     // MARK: - 去重参数
-    /// 相似度阈值（0-1），越高越严格。默认 0.65（搬运场景适中）
-    @Published var similarityThreshold: Double = 0.65 {
+    /// 相似度阈值（0-1），越高越严格。默认 0.60（搬运场景：二次压缩/加字幕仍能识别）
+    @Published var similarityThreshold: Double = 0.60 {
         didSet { UserDefaults.standard.set(similarityThreshold, forKey: "threshold") }
     }
 
@@ -29,7 +29,7 @@ final class AppSettings: ObservableObject {
     }
 
     // MARK: - 保留策略
-    @Published var keepStrategy: KeepStrategy = .highestResolution {
+    @Published var keepStrategy: KeepStrategy = .noWatermark {
         didSet { UserDefaults.standard.set(keepStrategy.rawValue, forKey: "keepStrategy") }
     }
 
@@ -96,7 +96,7 @@ final class AppSettings: ObservableObject {
 
     /// 重置为搬运场景推荐参数
     func resetToRecommended() {
-        similarityThreshold = 0.65
+        similarityThreshold = 0.60
         framesPerVideo = 12
         frameSamplingStrategy = .perceptual
         keepStrategy = .noWatermark
