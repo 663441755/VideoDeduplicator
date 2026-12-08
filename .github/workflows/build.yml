@@ -10,14 +10,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-13]
+        os: [macos-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
+      - name: Runner info
+        run: |
+          sw_vers
+          uname -m
+
       - uses: actions/checkout@v4
 
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode.app && xcodebuild -version || xcodebuild -version
+      - name: Xcode version
+        run: xcodebuild -version
 
       - name: Install XcodeGen
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen || brew install xcodegen
@@ -38,14 +43,13 @@ jobs:
             -CODE_SIGNING_ALLOWED=NO \
             -CODE_SIGNING_REQUIRED=NO \
             -CODE_SIGN_IDENTITY="" \
-            -allowProvisioningUpdates NO \
-            2>&1 | tee "$RUNNER_TEMP/build.log" | tail -80
+            2>&1 | tee "$RUNNER_TEMP/build.log" | tail -60
 
       - name: Package unsigned IPA
         run: |
           set -e
           APP_PATH="$RUNNER_TEMP/VD.xcarchive/Products/Applications/VideoDeduplicator.app"
-          ls -la "$RUNNER_TEMP/VD.xcarchive/Products/Applications/"
+          ls -la "$RUNNER_TEMP/VD.xcarchive/Products/Applications/" || true
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP" && zip -qry VideoDeduplicator.ipa Payload
