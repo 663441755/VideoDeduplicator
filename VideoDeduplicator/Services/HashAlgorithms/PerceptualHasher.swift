@@ -97,55 +97,36 @@ enum PerceptualHasher {
     }
 
     private static func computeDCT2DFloat(_ input: UnsafeBufferPointer<Float>) -> [Float] {
+        let n = 32
         var src = Array(input)
-        var dst = [Float](repeating: 0, count: 32 * 32)
+        var tmp = [Float](repeating: 0, count: n * n)
+        var dst = [Float](repeating: 0, count: n * n)
 
-        // vImage DCT 需要按行计算，然后转置再按行计算（等价于 2D DCT）
-        vImageDCT(src: &src, dst: &dst, width: 32, height: 32)
+        // 第一步：对每一行做 1D DCT
+        for y in 0..<n {
+            for k in 0..<n {
+                var sum: Float = 0
+                for i in 0..<n {
+                    let angle = Double.pi * Double(2 * i + 1) * Double(k) / (2.0 * Double(n))
+                    sum += src[y * n + i] * Float(cos(angle))
+                }
+                tmp[y * n + k] = sum
+            }
+        }
+
+        // 第二步：转置后对每一行做 1D DCT（等价于列方向 DCT）
+        for x in 0..<n {
+            for k in 0..<n {
+                var sum: Float = 0
+                for y in 0..<n {
+                    let angle = Double.pi * Double(2 * y + 1) * Double(k) / (2.0 * Double(n))
+                    sum += tmp[y * n + x] * Float(cos(angle))
+                }
+                dst[k * n + x] = sum
+            }
+        }
 
         return dst
-    }
-
-    /// 调用 vImage 做真正的 DCT
-    private static func vImageDCT(src: UnsafeMutablePointer<Float>,
-                                   dst: UnsafeMutablePointer<Float>,
-                                   width: Int, height: Int) {
-        // 行方向 DCT
-        var tmpRow = [Float](repeating: 0, count: width)
-        var tmpOut = [Float](repeating: 0, count: width * height)
-
-        for y in 0..<height {
-            let rowPtr = src + y * width
-            vDSP_DCT_float(rowPtr, &tmpRow, vDSP_Length(width))
-            memcpy(tmpOut + y * width, tmpRow, width * 4)
-        }
-
-        // 转置
-        var transposed = [Float](repeating: 0, count: width * height)
-        vDSP_mtrans(tmpOut, 1, &transposed, 1, vDSP_Length(height), vDSP_Length(width))
-
-        // 再次行方向 DCT（对转置后的结果）
-        for y in 0..<width {
-            let rowPtr = transposed + y * height
-            vDSP_DCT_float(rowPtr, &tmpRow, vDSP_Length(height))
-            memcpy(dst + y * height, tmpRow, height * 4)
-        }
-    }
-
-    /// 1D DCT-II（简化实现，避免引入 Objective-C vDSP 接口）
-    private static func vDSP_DCT_float(_ input: UnsafePointer<Float>,
-                                       _ output: UnsafeMutablePointer<Float>,
-                                       _ length: vDSP_Length) {
-        let n = Int(length)
-        for k in 0..<n {
-            var sum: Float = 0
-            for i in 0..<n {
-                // cos(π(2i+1)k / 2n)
-                let angle = Double.pi * Double(2 * i + 1) * Double(k) / (2.0 * Double(n))
-                sum += input[i] * Float(cos(angle))
-            }
-            output[k] = sum
-        }
     }
 
     // MARK: - 内部：8×8 低频系数 → 64 位哈希
