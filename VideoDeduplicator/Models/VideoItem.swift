@@ -21,6 +21,8 @@ struct VideoItem: Identifiable {
     // ===== 感知哈希 =====
     var frameHashes: [UInt64]      // 采样帧的 pHash（每帧 64 bit）
     var representativeHash: UInt64 // 最具代表性帧的 pHash（用于快速粗筛）
+    var frameFeatures: [[Float]] = []   // 与 frameHashes 一一对应的 Vision FeaturePrint 向量
+    var audioFingerprint: AudioFingerprint? = nil  // 音频指纹（无音轨时为 nil）
 
     // ===== 搬运状态 =====
     var watermarkStatus: WatermarkStatus = .undetected
