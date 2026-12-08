@@ -7,55 +7,62 @@ on:
 
 jobs:
   build:
-    runs-on: macos-13
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-13]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app && xcodebuild -version || xcodebuild -version
+
       - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate Project
-        run: xcodegen generate
-      - name: Xcode Version
-        run: xcodebuild -version
-      - name: Archive
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen || brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate && ls -la
+
+      - name: Archive (unsigned)
         run: |
+          set -o pipefail
           xcodebuild archive \
             -project VideoDeduplicator.xcodeproj \
             -scheme VideoDeduplicator \
             -configuration Release \
-            -archivePath ~/Desktop/VDarchive.xcarchive \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/VD.xcarchive" \
             -destination 'generic/platform=iOS' \
             -CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee ~/Desktop/build.log
-      - name: Export IPA
+            -CODE_SIGNING_REQUIRED=NO \
+            -CODE_SIGN_IDENTITY="" \
+            -allowProvisioningUpdates NO \
+            2>&1 | tee "$RUNNER_TEMP/build.log" | tail -80
+
+      - name: Package unsigned IPA
         run: |
-          cat > ~/Desktop/ExportOptions.plist << 'PLISTEOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>development</string>
-            <key>signingStyle</key><string>manual</string>
-            <key>signingCertificate</key><string>-</string>
-            <key>provisioningProfiles</key><dict/>
-            <key>teamID</key><string>-</string>
-          </dict></plist>
-          PLISTEOF
-          xcodebuild -exportArchive \
-            -archivePath ~/Desktop/VDarchive.xcarchive \
-            -exportPath ~/Desktop/Export \
-            -exportOptionsPlist ~/Desktop/ExportOptions.plist \
-            -CODE_SIGNING_ALLOWED=NO 2>&1 | tee ~/Desktop/export.log
-          ls -la ~/Desktop/Export/
+          set -e
+          APP_PATH="$RUNNER_TEMP/VD.xcarchive/Products/Applications/VideoDeduplicator.app"
+          ls -la "$RUNNER_TEMP/VD.xcarchive/Products/Applications/"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP" && zip -qry VideoDeduplicator.ipa Payload
+          ls -la "$RUNNER_TEMP/VideoDeduplicator.ipa"
+
       - uses: actions/upload-artifact@v4
+        if: success()
         with:
-          name: VideoDeduplicator-unsigned
-          path: ~/Desktop/Export/*.ipa
+          name: VideoDeduplicator-ipa-${{ matrix.os }}
+          path: ${{ runner.temp }}/VideoDeduplicator.ipa
           if-no-files-found: error
           retention-days: 30
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-logs
-          path: ~/Desktop/*.log
+          name: build-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/build.log
           if-no-files-found: ignore
           retention-days: 30
