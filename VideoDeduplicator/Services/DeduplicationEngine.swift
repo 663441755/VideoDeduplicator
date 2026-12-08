@@ -44,18 +44,17 @@ actor DeduplicationEngine {
             for j in (i + 1)..<videos.count {
                 let va = videos[i], vb = videos[j]
 
-                // 剪枝：代表哈希粗筛（汉明距离 > 阈值上限就跳过）
+                // 剪枝：代表哈希粗筛（放宽阈值，避免把"裁剪/加黑边"的真重复误剪掉）
                 let hamming = PerceptualHasher.hammingDistance(va.representativeHash, vb.representativeHash)
                 let estimatedSim = 1.0 - Double(hamming) / 64.0
-                if estimatedSim < max(threshold - 0.15, 0) {
-                    // 粗筛已经够低，跳过视频级详细比对
+                if estimatedSim < max(threshold - 0.32, 0) {
                     processed += 1
                     progress?(processed, totalPairs)
                     continue
                 }
 
-                // 视频级相似度
-                let sim = PerceptualHasher.videoSimilarity(va.frameHashes, vb.frameHashes)
+                // 多信号融合相似度
+                let sim = self.combinedSimilarity(va, vb)
                 simCache[i, default: [:]][j] = sim
 
                 if sim >= threshold {
@@ -111,6 +110,55 @@ actor DeduplicationEngine {
         summary.duplicateGroups = duplicates.sorted { $0.count > $1.count }
         summary.uniqueVideos = unique
         return summary
+    }
+
+    // MARK: - 多信号融合
+
+    /// 视觉相似度：pHash（结构） + Vision FeaturePrint（语义/抗几何变换）
+    /// 顺序覆盖率：LIS 校验帧序一致性，抑制"乱序也匹配上"的虚高
+    /// 音频指纹：音频高度一致时作为加成，抓"换画面同音频"的搬运
+    private func combinedSimilarity(_ a: VideoItem, _ b: VideoItem) -> Double {
+        let hashSim = PerceptualHasher.videoSimilarity(a.frameHashes, b.frameHashes)
+
+        var visual = hashSim
+        if let featureSim = bestFrameFeatureSimilarity(a.frameFeatures, b.frameFeatures) {
+            visual = hashSim * 0.40 + featureSim * 0.60
+        }
+
+        let ordered = SequenceAligner.orderedCoverage(a.frameHashes, b.frameHashes)
+
+        var score = visual * 0.78 + ordered * 0.22
+
+        if let fa = a.audioFingerprint, let fb = b.audioFingerprint {
+            let audioSim = AudioFingerprint.similarity(fa, fb)
+            if audioSim >= 0.85 {
+                score = min(1.0, score + 0.12)
+            }
+        }
+
+        return max(0, min(1, score))
+    }
+
+    /// 逐帧找最佳匹配后取平均（允许帧序不一致）
+    private func bestFrameFeatureSimilarity(_ a: [[Float]], _ b: [[Float]]) -> Double? {
+        guard !a.isEmpty, !b.isEmpty else { return nil }
+        guard let firstA = a.first, let firstB = b.first,
+              !firstA.isEmpty, firstA.count == firstB.count else { return nil }
+
+        var total = 0.0
+        var count = 0
+        for featureA in a {
+            guard featureA.count == firstA.count else { continue }
+            var best = 0.0
+            for featureB in b {
+                guard featureB.count == firstA.count else { continue }
+                let sim = VisionFeatureExtractor.similarity(featureA, featureB)
+                if sim > best { best = sim }
+            }
+            total += best
+            count += 1
+        }
+        return count > 0 ? total / Double(count) : nil
     }
 
     // MARK: - Union-Find（并查集）内部类
