@@ -59,6 +59,7 @@ final class VideoScanner: ObservableObject {
     private let extractor = FrameExtractor()
     private let dedupEngine = DeduplicationEngine()
     private let watermarkDetector = WatermarkDetector()
+    private let audioExtractor = AudioFingerprintExtractor()
 
     // MARK: - 相册手动挑选（用户自选视频）
 
@@ -205,25 +206,32 @@ final class VideoScanner: ObservableObject {
         }
     }
 
-    /// 逐个计算帧哈希，返回更新后的数组
+    /// 逐个计算帧签名（pHash + FeaturePrint）与音频指纹，返回更新后的数组
     private func computeHashes(videos: [VideoItem], strategy: FrameSamplingStrategy) async -> [VideoItem] {
         var results = videos
         for (idx, video) in videos.enumerated() {
             status = .hashing(current: idx + 1, total: videos.count, videoName: video.fileName)
             results[idx].processingStatus = .hashing
             do {
-                let hashes: [UInt64]
+                let signatures: [FrameSignature]
                 if let phAsset = video.asset {
-                    hashes = try await extractor.extractFromPHAsset(phAsset, strategy: strategy)
+                    signatures = try await extractor.extractFromPHAsset(phAsset, strategy: strategy)
                 } else if let url = video.fileURL {
-                    hashes = try await extractor.extractFromFile(url, strategy: strategy)
+                    signatures = try await extractor.extractFromFile(url, strategy: strategy)
                 } else {
                     results[idx].processingStatus = .error
                     continue
                 }
-                results[idx].frameHashes = hashes
-                results[idx].representativeHash = hashes.first ?? 0
+
+                results[idx].frameHashes = signatures.map { $0.hash }
+                results[idx].frameFeatures = signatures.map { $0.feature }
+                results[idx].representativeHash = signatures.first?.hash ?? 0
                 results[idx].processingStatus = .hashed
+
+                // 音频指纹：抓「画面换了但音频同源」的搬运版本
+                if let avAsset = try? await loadAVAsset(for: video) {
+                    results[idx].audioFingerprint = await audioExtractor.fingerprint(from: avAsset)
+                }
             } catch {
                 results[idx].processingStatus = .error
             }
