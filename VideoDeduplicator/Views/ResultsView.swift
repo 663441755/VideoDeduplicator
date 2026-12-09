@@ -221,6 +221,9 @@ struct ResultsView: View {
             Text("没有检测到重复，你的素材库非常干净")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            Text("本次共扫描 \(summary.totalScanned) 个视频")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
