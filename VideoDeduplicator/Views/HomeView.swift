@@ -2,20 +2,20 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-/// 首页 — 应用入口
+/// 首页：选素材 → 选强度 → 去重处理 → 导出
 struct HomeView: View {
-    @EnvironmentObject var scanner: VideoScanner
-    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var queue: ProcessingQueue
 
-    @State private var showResults = false
-    @State private var showFileImporter = false
-    @State private var showSettings = false
-    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var showFiles = false
+    @State private var showAdvanced = false
+    @State private var showShare = false
+
+    private var busy: Bool { queue.isProcessing || queue.isImporting }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                // 背景渐变
                 LinearGradient(
                     colors: [Color(red: 0.08, green: 0.12, blue: 0.2),
                              Color(red: 0.12, green: 0.08, blue: 0.2)],
@@ -24,352 +24,357 @@ struct HomeView: View {
                 .ignoresSafeArea()
 
                 ScrollView {
-                    VStack(spacing: 28) {
-                        headerSection
-                        actionButtons
-                        statusSection
-                        recentResultsSection
-                        statsSection
+                    VStack(spacing: 22) {
+                        header
+                        presetSection
+                        importSection
+                        if !queue.jobs.isEmpty { jobsSection }
+                        actionSection
+                        infoSection
                     }
                     .padding()
                 }
             }
             .navigationTitle("视频去重")
-            .navigationBarTitleDisplayMode(.large)
-            .sheet(isPresented: $showResults) {
-                if let summary = scanner.lastSummary {
-                    ResultsView(summary: summary)
-                        .environmentObject(scanner)
-                        .environmentObject(settings)
-                }
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showAdvanced) {
+                AdvancedOptionsView(queue: queue)
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-                    .environmentObject(settings)
+            .sheet(isPresented: $showShare) {
+                ShareSheet(items: queue.outputURLs)
             }
             .fileImporter(
-                isPresented: $showFileImporter,
+                isPresented: $showFiles,
                 allowedContentTypes: [.movie, .video],
                 allowsMultipleSelection: true
             ) { result in
-                Task { @MainActor in
-                    switch result {
-                    case .success(let urls):
-                        await scanner.scanFromFiles(urls: urls, settings: settings)
-                        if case .completed = scanner.status {
-                            showResults = true
-                        }
-                    case .failure(let err):
-                        scanner.reportFailure(err.localizedDescription)
-                    }
+                switch result {
+                case .success(let urls):
+                    queue.add(urls: urls)
+                case .failure(let err):
+                    queue.notice = err.localizedDescription
                 }
+            }
+            .alert("提示", isPresented: Binding(
+                get: { queue.notice != nil },
+                set: { if !$0 { queue.notice = nil } }
+            )) {
+                Button("好") { queue.notice = nil }
+            } message: {
+                Text(queue.notice ?? "")
             }
         }
     }
 
     // MARK: - Header
 
-    private var headerSection: some View {
-        VStack(spacing: 14) {
+    private var header: some View {
+        VStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(LinearGradient(
-                        colors: [.purple, .blue, .cyan],
-                        startPoint: .topLeading, endPoint: .bottomTrailing
-                    ))
-                    .frame(width: 90, height: 90)
-
+                    .fill(LinearGradient(colors: [.purple, .blue, .cyan],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 82, height: 82)
                 Image(systemName: "sparkles.tv")
-                    .font(.system(size: 44, weight: .bold))
+                    .font(.system(size: 40, weight: .bold))
                     .foregroundStyle(.white)
             }
-
-            Text("搬运视频去重")
-                .font(.system(size: 28, weight: .bold))
-
-            Text("识别海外搬运素材中的重复视频，一键清理")
-                .font(.subheadline)
+            Text("搬运素材指纹改写")
+                .font(.title2.bold())
+            Text("对画面 / 音频 / 封装三层扰动，让成品与原片的数字指纹拉开距离")
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
-        .padding(.top, 20)
+        .padding(.top, 12)
     }
 
-    // MARK: - Action Buttons
+    // MARK: - 强度预设
 
-    private var actionButtons: some View {
-        VStack(spacing: 14) {
-            // 主要入口：自己在相册里挑视频
+    private var presetSection: some View {
+        HStack(spacing: 10) {
+            ForEach(DedupPreset.allCases) { preset in
+                Button {
+                    queue.applyPreset(preset)
+                } label: {
+                    VStack(spacing: 6) {
+                        Text(preset.displayName).font(.headline)
+                        Text(preset.subtitle)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(queue.preset == preset
+                                  ? Color.purple.opacity(0.35)
+                                  : Color.white.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(queue.preset == preset ? Color.purple : .clear, lineWidth: 1.5)
+                    )
+                }
+                .disabled(busy)
+            }
+        }
+    }
+
+    // MARK: - 导入
+
+    private var importSection: some View {
+        VStack(spacing: 12) {
             PhotosPicker(
-                selection: $photoPickerItems,
+                selection: $pickerItems,
                 maxSelectionCount: nil,
                 matching: .videos,
                 photoLibrary: .shared()
             ) {
                 HStack {
-                    Image(systemName: "photo.badge.checkmark")
-                        .font(.system(size: 22))
+                    Image(systemName: "photo.badge.plus").font(.system(size: 20))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("从相册选择视频")
-                            .font(.headline)
-                        Text("多选搬运素材 · 自动识别重复版本")
+                        Text("从相册选择素材").font(.headline)
+                        Text(queue.isImporting ? "正在拷贝进沙盒…" : "多选，支持批量处理")
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.75))
                     }
                     Spacer()
-                    if scanner.status.isRunning {
-                        ProgressView()
-                            .tint(.white)
-                    }
+                    if queue.isImporting { ProgressView().tint(.white) }
                 }
                 .padding()
                 .background(
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(LinearGradient(
-                            colors: [.purple.opacity(0.85), .blue.opacity(0.75)],
-                            startPoint: .leading, endPoint: .trailing
-                        ))
+                        .fill(LinearGradient(colors: [.purple.opacity(0.85), .blue.opacity(0.75)],
+                                             startPoint: .leading, endPoint: .trailing))
                 )
                 .foregroundStyle(.white)
             }
-            .disabled(scanner.status.isRunning)
-            .onChange(of: photoPickerItems) { newItems in
+            .disabled(busy)
+            .onChange(of: pickerItems) { newItems in
                 guard !newItems.isEmpty else { return }
                 let items = newItems
-                photoPickerItems = []
+                pickerItems = []
                 Task { @MainActor in
-                    // 先把所选视频拷进沙盒（无需相册权限），再统一走文件管线
+                    queue.isImporting = true
                     let urls = await PickedVideoImporter.importPickedVideos(items)
-                    guard !urls.isEmpty else {
-                        scanner.reportFailure("导入失败：无法读取所选视频，请换几个再试")
-                        return
-                    }
-                    await scanner.scanFromFiles(urls: urls, settings: settings)
-                    if case .completed = scanner.status {
-                        showResults = true
-                    }
+                    queue.isImporting = false
+                    queue.add(urls: urls)
                 }
             }
 
-            // 次要按钮：导入文件 / 打开结果 / 设置
+            HStack(spacing: 12) {
+                smallButton(title: "导入文件", icon: "folder.badge.plus") { showFiles = true }
+                smallButton(title: "高级参数", icon: "slider.horizontal.3") { showAdvanced = true }
+                smallButton(title: "清空列表", icon: "trash") { queue.clear() }
+            }
+        }
+    }
+
+    private func smallButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.title3)
+                Text(title).font(.caption)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+        }
+        .disabled(busy && title != "高级参数")
+    }
+
+    // MARK: - 任务列表
+
+    private var jobsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("素材列表（\(queue.jobs.count)）").font(.headline)
+            ForEach(queue.jobs) { job in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: icon(for: job))
+                            .foregroundStyle(color(for: job))
+                        Text(job.fileName)
+                            .font(.caption)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(job.statusText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if job.status == .running {
+                        ProgressView(value: job.progress).tint(.purple)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)))
+            }
+        }
+    }
+
+    private func icon(for job: ProcessingJob) -> String {
+        switch job.status {
+        case .pending: return "clock"
+        case .running: return "gearshape"
+        case .done:    return "checkmark.circle.fill"
+        case .failed:  return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private func color(for job: ProcessingJob) -> Color {
+        switch job.status {
+        case .pending: return .secondary
+        case .running: return .purple
+        case .done:    return .green
+        case .failed:  return .orange
+        }
+    }
+
+    // MARK: - 操作
+
+    private var actionSection: some View {
+        VStack(spacing: 10) {
+            Button {
+                Task { await queue.start() }
+            } label: {
+                HStack {
+                    if queue.isProcessing { ProgressView().tint(.white) }
+                    Text(queue.isProcessing ? "正在改写指纹…" : "开始去重处理（\(queue.pendingCount) 个）")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity)
+                .padding()
+                .background(RoundedRectangle(cornerRadius: 14).fill(
+                    queue.pendingCount > 0 && !busy ? Color.purple : Color.gray.opacity(0.3)
+                ))
+                .foregroundStyle(.white)
+            }
+            .disabled(queue.pendingCount == 0 || busy)
+
             HStack(spacing: 12) {
                 Button {
-                    showFileImporter = true
+                    Task { await queue.saveAllToPhotos() }
                 } label: {
-                    VStack(spacing: 8) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.title2)
-                        Text("导入文件")
-                            .font(.caption)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color.white.opacity(0.06))
-                    )
+                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
                 }
+                .disabled(queue.outputURLs.isEmpty)
 
                 Button {
-                    if scanner.lastSummary != nil { showResults = true }
+                    showShare = true
                 } label: {
-                    VStack(spacing: 8) {
-                        Image(systemName: "list.bullet.rectangle.portrait")
-                            .font(.title2)
-                        Text("上次结果")
-                            .font(.caption)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color.white.opacity(0.06))
-                    )
-                    .disabled(scanner.lastSummary == nil)
-                    .opacity(scanner.lastSummary == nil ? 0.4 : 1)
-                }
-
-                Button {
-                    showSettings = true
-                } label: {
-                    VStack(spacing: 8) {
-                        Image(systemName: "gearshape")
-                            .font(.title2)
-                        Text("设置")
-                            .font(.caption)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color.white.opacity(0.06))
-                    )
-                }
-            }
-        }
-    }
-
-    // MARK: - 运行状态 / 错误提示（之前缺失，导致"点了没反应"）
-
-    @ViewBuilder
-    private var statusSection: some View {
-        if scanner.status.isRunning {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .tint(.purple)
-                    Text(scanner.status.progressText)
+                    Label("分享 / 导出", systemImage: "square.and.arrow.up")
                         .font(.subheadline)
-                        .lineLimit(2)
-                    Spacer()
-                    Button("取消") { scanner.cancel() }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
                 }
-                ProgressView(value: scanner.status.progress)
-                    .tint(.purple)
+                .disabled(queue.outputURLs.isEmpty)
             }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.white.opacity(0.08))
-            )
-        } else if case .failed(let message) = scanner.status {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("这次没有跑起来", systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    Button("知道了") { scanner.dismissError() }
-                        .font(.caption)
-                }
-            }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.orange.opacity(0.12))
-            )
         }
     }
 
-    // MARK: - Recent Results
+    // MARK: - 说明
 
-    @ViewBuilder
-    private var recentResultsSection: some View {
-        if let summary = scanner.lastSummary {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("上次扫描")
-                        .font(.headline)
-                    Spacer()
-                    Button("查看") { showResults = true }
-                        .font(.subheadline)
-                        .foregroundStyle(.purple)
-                }
-
-                HStack(spacing: 12) {
-                    StatCard(title: "扫描总数", value: "\(summary.totalScanned)", icon: "video.stack")
-                    StatCard(title: "重复组数", value: "\(summary.duplicateGroups.count)", icon: "square.on.square")
-                    StatCard(title: "可释放空间", value: summary.estimatedSavingsText, icon: "externaldrive")
-                }
+    private var infoSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("本工具改写的指纹维度").font(.headline)
+            Group {
+                Text("· 画面：镜像、中心裁剪缩放、微旋转、亮度/对比度/饱和度微调")
+                Text("· 像素：叠加低透明度噪点，打乱像素级特征")
+                Text("· 时序：去头去尾 + 整体变速，改变时长与镜头切换点")
+                Text("· 音频：随变速改变音画时序，并重采样重编码为 44.1k / AAC 96k")
+                Text("· 封装：剥离元数据，重设码率与 GOP，H.264 重编码")
+                Text("· 自检：处理前后各抽 6 帧算 pHash，相似度越低指纹差异越大")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    // MARK: - Stats Section
-
-    private var statsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("当前设置")
-                .font(.headline)
-
-            VStack(alignment: .leading, spacing: 10) {
-                SettingRow(label: "相似度阈值", value: String(format: "%.0f%%", settings.similarityThreshold * 100))
-                SettingRow(label: "采样帧数", value: "\(settings.framesPerVideo) 帧/视频")
-                SettingRow(label: "采样策略", value: settings.frameSamplingStrategy.displayName)
-                SettingRow(label: "保留策略", value: settings.keepStrategy.displayName)
-            }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.white.opacity(0.04))
-            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            Text("提示：请只处理你有权使用的素材；任何工具都无法保证 100% 绕过平台审核。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-// MARK: - 辅助组件
+// MARK: - 高级参数
 
-struct StatCard: View {
+private struct AdvancedOptionsView: View {
+    @ObservedObject var queue: ProcessingQueue
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("画面") {
+                    Toggle("水平镜像", isOn: $queue.options.mirror)
+                    Toggle("模糊画布（横屏转竖屏 1080×1920）", isOn: $queue.options.blurCanvas)
+                    LabeledSlider(title: "裁剪倍率", value: $queue.options.cropScale, range: 1.0...1.2, format: "%.3f")
+                    LabeledSlider(title: "旋转角度", value: $queue.options.rotateDegrees, range: -3...3, format: "%.1f°")
+                    LabeledSlider(title: "亮度偏移", value: $queue.options.brightness, range: -0.05...0.05, format: "%.3f")
+                    LabeledSlider(title: "对比度", value: $queue.options.contrast, range: 0.9...1.2, format: "%.3f")
+                    LabeledSlider(title: "饱和度", value: $queue.options.saturation, range: 0.8...1.3, format: "%.3f")
+                    LabeledSlider(title: "噪点强度", value: $queue.options.noise, range: 0...0.08, format: "%.3f")
+                }
+                Section("时序 / 音频") {
+                    LabeledSlider(title: "变速", value: $queue.options.speed, range: 0.9...1.15, format: "%.3f")
+                    LabeledSlider(title: "去头（秒）", value: $queue.options.trimHead, range: 0...2, format: "%.2f")
+                    LabeledSlider(title: "去尾（秒）", value: $queue.options.trimTail, range: 0...2, format: "%.2f")
+                }
+                Section("封装") {
+                    LabeledSlider(title: "码率 Mbps", value: $queue.options.bitrateMbps, range: 2...12, format: "%.1f")
+                    Stepper("目标帧率 \(queue.options.fps)", value: $queue.options.fps, in: 24...60)
+                }
+            }
+            .navigationTitle("高级参数")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
+private struct LabeledSlider: View {
     let title: String
-    let value: String
-    let icon: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let format: String
 
     var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.purple)
-            Text(value)
-                .font(.system(size: 15, weight: .bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.subheadline)
+                Spacer()
+                Text(String(format: format, value)).font(.caption).foregroundStyle(.secondary)
+            }
+            Slider(value: $value, in: range)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.white.opacity(0.04))
-        )
     }
 }
 
-struct SettingRow: View {
-    let label: String
-    let value: String
+// MARK: - 分享
 
-    var body: some View {
-        HStack {
-            Text(label)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(value)
-                .fontWeight(.medium)
-        }
-        .font(.subheadline)
-    }
-}
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [URL]
 
-extension AppSettings.FrameSampling {
-    var displayName: String {
-        switch self {
-        case .uniform:    return "均匀采样"
-        case .keyframes:  return "关键帧"
-        case .perceptual: return "感知采样"
-        }
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - 相册选择结果落地（不需要相册读取权限）
 
-/// 系统 PhotosPicker 本身就代表用户授权了这几条素材，
-/// 所以直接拷贝成沙盒文件，避免走 PHAsset 时被权限静默卡死。
 private enum PickedVideoImporter {
-
     static func importPickedVideos(_ items: [PhotosPickerItem]) async -> [URL] {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("PickedVideos", isDirectory: true)
 
-        // 每次导入前清空，避免上次残留被重复算进去
         try? fm.removeItem(at: dir)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -382,7 +387,6 @@ private enum PickedVideoImporter {
                     typeIdentifier: UTType.movie.identifier
                 ) else { continue }
 
-                // 系统临时文件随时会被回收，必须立刻拷走
                 let ext = temp.pathExtension.isEmpty ? "mov" : temp.pathExtension
                 let dest = dir.appendingPathComponent(String(format: "%03d", index) + "." + ext)
                 try fm.copyItem(at: temp, to: dest)
