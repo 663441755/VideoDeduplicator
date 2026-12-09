@@ -280,16 +280,22 @@ final class FrameRenderer {
         context.render(working.cropped(to: canvas), to: destination)
     }
 
-    /// 中心裁剪 + 微旋转
+    /// 随机偏移裁剪 + 微旋转
     private func makeCropped(_ image: CIImage) -> CIImage {
         let extent = image.extent
         let scale = max(options.cropScale, 1.0)
         let cropW = extent.width / scale
         let cropH = extent.height / scale
 
+        // 裁剪窗口在画面内随机平移：改变构图指纹，但不翻转文字
+        let maxDX = max((extent.width - cropW) / 2, 0)
+        let maxDY = max((extent.height - cropH) / 2, 0)
+        let centerX = extent.midX + CGFloat(options.cropOffsetX) * maxDX
+        let centerY = extent.midY + CGFloat(options.cropOffsetY) * maxDY
+
         var result = image.cropped(to: CGRect(
-            x: extent.midX - cropW / 2,
-            y: extent.midY - cropH / 2,
+            x: centerX - cropW / 2,
+            y: centerY - cropH / 2,
             width: cropW, height: cropH
         ))
 
