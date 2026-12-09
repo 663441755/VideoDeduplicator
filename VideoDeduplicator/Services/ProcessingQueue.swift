@@ -88,6 +88,26 @@ final class ProcessingQueue: ObservableObject {
         }
     }
 
+    /// 保存单个成品到相册
+    func saveToPhotos(_ url: URL?) async {
+        guard let url else { return }
+
+        let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard auth == .authorized || auth == .limited else {
+            notice = "需要相册写入权限才能保存，请在系统设置中开启"
+            return
+        }
+
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            }
+            notice = "已保存到相册"
+        } catch {
+            notice = "保存失败：\(error.localizedDescription)"
+        }
+    }
+
     /// 保存全部成品到相册
     func saveAllToPhotos() async {
         let urls = outputURLs
