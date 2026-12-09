@@ -129,8 +129,8 @@ actor FingerprintRewriter {
             assetWriterInput: videoInput,
             sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey: Int(outputSize.width),
-                kCVPixelBufferHeightKey: Int(outputSize.height)
+                kCVPixelBufferWidthKey as String: Int(outputSize.width),
+                kCVPixelBufferHeightKey as String: Int(outputSize.height)
             ]
         )
         writer.add(videoInput)
