@@ -30,7 +30,7 @@ jobs:
       - name: Stamp version
         run: |
           set -e
-          PLIST="VideoDeduplicator/VideoDeduplicator/Resources/Info.plist"
+          PLIST="VideoDeduplicator/Resources/Info.plist"
           VER="1.1.${GITHUB_RUN_NUMBER}"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VER}" "$PLIST"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$PLIST"
