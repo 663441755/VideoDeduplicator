@@ -298,7 +298,8 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("本工具改写的指纹维度").font(.headline)
             Group {
-                Text("· 画面：镜像、中心裁剪缩放、微旋转、亮度/对比度/饱和度微调")
+                Text("· 画面：随机偏移裁剪、微旋转、亮度/对比度/饱和度微调")
+                Text("· 构图：每条素材的裁剪窗口位置随机，同一批成品构图互不相同")
                 Text("· 像素：叠加低透明度噪点，打乱像素级特征")
                 Text("· 时序：去头去尾 + 整体变速，改变时长与镜头切换点")
                 Text("· 音频：随变速改变音画时序，并重采样重编码为 44.1k / AAC 96k")
@@ -327,6 +328,9 @@ private struct AdvancedOptionsView: View {
             Form {
                 Section("画面") {
                     Toggle("水平镜像", isOn: $queue.options.mirror)
+                    Text("镜像会把字幕和水印文字翻反，带字幕的素材请保持关闭")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     Toggle("模糊画布（横屏转竖屏 1080×1920）", isOn: $queue.options.blurCanvas)
                     LabeledSlider(title: "裁剪倍率", value: $queue.options.cropScale, range: 1.0...1.2, format: "%.3f")
                     LabeledSlider(title: "旋转角度", value: $queue.options.rotateDegrees, range: -3...3, format: "%.1f°")
