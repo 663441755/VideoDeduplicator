@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+import CoreTransferable
 
 /// 首页：选素材 → 选强度 → 去重处理 → 导出
 struct HomeView: View {
@@ -370,27 +371,40 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 // MARK: - 相册选择结果落地（不需要相册读取权限）
 
+/// Transferable 包装：把系统选择器里的视频拷进 App 沙盒
+struct ImportedVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { video in
+            SentTransferredFile(video.url)
+        } importing: { received in
+            let fm = FileManager.default
+            let dir = fm.temporaryDirectory.appendingPathComponent("PickedVideos", isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+            let source = received.file
+            let ext = source.pathExtension.isEmpty ? "mov" : source.pathExtension
+            let dest = dir.appendingPathComponent(UUID().uuidString + "." + ext)
+
+            // 系统临时文件只在闭包内有效，必须当场拷贝
+            if fm.fileExists(atPath: dest.path) { try? fm.removeItem(at: dest) }
+            try fm.copyItem(at: source, to: dest)
+            return ImportedVideo(url: dest)
+        }
+    }
+}
+
 private enum PickedVideoImporter {
     static func importPickedVideos(_ items: [PhotosPickerItem]) async -> [URL] {
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("PickedVideos", isDirectory: true)
-
-        try? fm.removeItem(at: dir)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-
         var urls: [URL] = []
         urls.reserveCapacity(items.count)
 
-        for (index, item) in items.enumerated() {
+        for item in items {
             do {
-                guard let temp = try await item.loadFileRepresentation(
-                    typeIdentifier: UTType.movie.identifier
-                ) else { continue }
-
-                let ext = temp.pathExtension.isEmpty ? "mov" : temp.pathExtension
-                let dest = dir.appendingPathComponent(String(format: "%03d", index) + "." + ext)
-                try fm.copyItem(at: temp, to: dest)
-                urls.append(dest)
+                if let imported = try await item.loadTransferable(type: ImportedVideo.self) {
+                    urls.append(imported.url)
+                }
             } catch {
                 continue
             }
