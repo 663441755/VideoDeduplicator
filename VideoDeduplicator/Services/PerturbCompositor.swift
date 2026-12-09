@@ -39,9 +39,8 @@ final class PerturbCompositor: NSObject, AVVideoCompositing {
                 )
             }
 
-            let ids = request.videoCompositionInstruction.requiredSourceTrackIDs
-            guard let trackID = (ids.first as? NSNumber)?.int32Value,
-                  let source = request.sourceFrame(byTrackID: trackID) else {
+            guard let trackValue = request.videoCompositionInstruction.requiredSourceTrackIDs?.first,
+                  let source = request.sourceFrame(byTrackID: trackValue.int32Value) else {
                 request.finishCancelledRequest()
                 return
             }
