@@ -33,6 +33,10 @@ struct HomeView: View {
                         if !queue.jobs.isEmpty { jobsSection }
                         actionSection
                         infoSection
+                        Text(versionText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .padding()
                 }
@@ -70,6 +74,18 @@ struct HomeView: View {
                 Text(queue.notice ?? "")
             }
         }
+    }
+
+    // MARK: - 版本信息
+
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "-"
+        let build = info["CFBundleVersion"] as? String ?? "-"
+        let stamp = info["BuildTimestamp"] as? String ?? ""
+        return stamp.isEmpty
+            ? "版本 \(version)（\(build)）"
+            : "版本 \(version)（\(build)）· 构建于 \(stamp)"
     }
 
     // MARK: - Header
