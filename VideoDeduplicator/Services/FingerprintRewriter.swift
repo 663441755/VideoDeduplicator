@@ -80,131 +80,53 @@ actor FingerprintRewriter {
         let displaySize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
         let outputSize = Self.outputSize(for: displaySize, options: options)
 
-        // 3) Reader
-        guard let reader = try? AVAssetReader(asset: composition) else {
-            throw RewriteError.readerFailed
-        }
-        let videoOutput = AVAssetReaderTrackOutput(track: compVideo, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-        ])
-        videoOutput.alwaysCopiesSampleData = false
-        reader.add(videoOutput)
+        PerturbCompositor.configure(options: options, outputSize: outputSize, transform: videoTrack.preferredTransform)
 
-        var audioOutput: AVAssetReaderTrackOutput?
-        if let audioTrack = composition.tracks(withMediaType: .audio).first {
-            let out = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false
-            ])
-            out.alwaysCopiesSampleData = false
-            audioOutput = out
-            reader.add(out)
-        }
+        // 3) 合成配置：自定义 compositor 负责扰动，系统负责音画交织与硬件编码
+        let fps = max(15, min(options.fps, 60))
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.customVideoCompositorClass = PerturbCompositor.self
+        videoComposition.renderSize = outputSize
+        videoComposition.renderScale = 1.0
+        videoComposition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
 
-        // 4) Writer
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
+        instruction.layerInstructions = [AVMutableVideoCompositionLayerInstruction(assetTrack: compVideo)]
+        videoComposition.instructions = [instruction]
+
+        // 4) 导出
         try? FileManager.default.removeItem(at: output)
-        guard let writer = try? AVAssetWriter(outputURL: output, fileType: .mp4) else {
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
             throw RewriteError.writerFailed
         }
-        writer.metadata = []   // 剥掉原始元数据
+        exporter.videoComposition = videoComposition
+        exporter.outputURL = output
+        exporter.outputFileType = .mp4
+        exporter.shouldOptimizeForNetworkUse = true
+        exporter.metadata = [] as [AVMetadataItem]
 
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(outputSize.width),
-            AVVideoHeightKey: Int(outputSize.height),
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(options.bitrateMbps * 1_000_000),
-                AVVideoMaxKeyFrameIntervalKey: 30,
-                AVVideoExpectedSourceFrameRateKey: options.fps,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
-            ]
-        ]
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        videoInput.expectsMediaDataInRealTime = false
-
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: videoInput,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(outputSize.width),
-                kCVPixelBufferHeightKey as String: Int(outputSize.height)
-            ]
-        )
-        writer.add(videoInput)
-
-        var audioInput: AVAssetWriterInput?
-        if audioOutput != nil {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 44100,
-                AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: 96000
-            ])
-            input.expectsMediaDataInRealTime = false
-            audioInput = input
-            writer.add(input)
+        let progressTask = Task {
+            while !Task.isCancelled {
+                progress?(min(max(Double(exporter.progress), 0), 1) * 0.95)
+                if exporter.status == .completed || exporter.status == .failed || exporter.status == .cancelled { break }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
         }
 
-        guard writer.startWriting() else {
-            throw RewriteError.encodingFailed(writer.error?.localizedDescription ?? "startWriting")
-        }
-        writer.startSession(atSourceTime: .zero)
-        guard reader.startReading() else { throw RewriteError.readerFailed }
-
-        guard let pool = adaptor.pixelBufferPool else { throw RewriteError.poolUnavailable }
-
-        let context = CIContext(options: [.cacheIntermediates: false])
-        let renderer = FrameRenderer(
-            options: options,
-            outputSize: outputSize,
-            preferredTransform: videoTrack.preferredTransform,
-            context: context
-        )
-
-        let expectedFrames = max(CMTimeGetSeconds(composition.duration) * Double(options.fps), 1)
-        var frameIndex = 0.0
-
-        // 5) 视频帧逐帧重写
-        while let sample = videoOutput.copyNextSampleBuffer() {
-            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-            if let pixelBuffer = CMSampleBufferGetImageBuffer(sample) {
-                autoreleasepool {
-                    var dst: CVPixelBuffer?
-                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
-                    if let dst {
-                        renderer.render(pixelBuffer, into: dst)
-                        while !videoInput.isReadyForMoreMediaData {
-                            Thread.sleep(forTimeInterval: 0.004)
-                        }
-                        adaptor.append(dst, withPresentationTime: pts)
-                    }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            exporter.exportAsynchronously {
+                switch exporter.status {
+                case .completed:
+                    cont.resume()
+                case .cancelled:
+                    cont.resume(throwing: CancellationError())
+                default:
+                    cont.resume(throwing: RewriteError.encodingFailed(exporter.error?.localizedDescription ?? "导出失败"))
                 }
             }
-            frameIndex += 1
-            progress?(min(frameIndex / expectedFrames, 0.95))
         }
-        videoInput.markAsFinished()
-
-        // 6) 音频重写（重采样 + 重编码，指纹随码率/采样率改变）
-        if let audioOutput, let audioInput {
-            while let sample = audioOutput.copyNextSampleBuffer() {
-                while !audioInput.isReadyForMoreMediaData {
-                    Thread.sleep(forTimeInterval: 0.004)
-                }
-                audioInput.append(sample)
-            }
-            audioInput.markAsFinished()
-        }
-
-        reader.cancelReading()
-        await writer.finishWriting()
-
-        if writer.status == .failed {
-            throw RewriteError.encodingFailed(writer.error?.localizedDescription ?? "unknown")
-        }
+        progressTask.cancel()
         progress?(1.0)
     }
 
