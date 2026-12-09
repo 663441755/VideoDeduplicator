@@ -27,6 +27,19 @@ jobs:
       - name: Xcode version
         run: xcodebuild -version
 
+      - name: Stamp version
+        run: |
+          set -e
+          PLIST="VideoDeduplicator/VideoDeduplicator/Resources/Info.plist"
+          VER="1.1.${GITHUB_RUN_NUMBER}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VER}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$PLIST"
+          TS=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')
+          /usr/libexec/PlistBuddy -c "Add :BuildTimestamp string ${TS}" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :BuildTimestamp ${TS}" "$PLIST"
+          echo "Stamped version=${VER} build=${GITHUB_RUN_NUMBER} time=${TS}"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST"
+
       - name: Install XcodeGen
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen || brew install xcodegen
 
