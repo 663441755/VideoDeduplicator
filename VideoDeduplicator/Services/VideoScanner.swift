@@ -60,54 +60,9 @@ final class VideoScanner: ObservableObject {
     private let dedupEngine = DeduplicationEngine()
     private let watermarkDetector = WatermarkDetector()
     private let audioExtractor = AudioFingerprintExtractor()
+    private var cancelRequested = false
 
-    // MARK: - 相册手动挑选（用户自选视频）
-
-    /// 只处理用户在相册里手动挑选的视频（按选择顺序）
-    func scanSelectedAssets(localIdentifiers: [String], settings: AppSettings) async {
-        guard !localIdentifiers.isEmpty else { return }
-
-        status = .requestingPermission
-        let auth = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard auth == .authorized || auth == .limited else {
-            status = .failed("相册权限被拒绝，请在设置中开启")
-            return
-        }
-
-        status = .loadingAssets(current: 0, total: localIdentifiers.count)
-
-        // 按 localIdentifier 取回 PHAsset，并保持用户选择顺序
-        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: localIdentifiers, options: nil)
-        var assetMap: [String: PHAsset] = [:]
-        fetch.enumerateObjects { asset, _, _ in assetMap[asset.localIdentifier] = asset }
-
-        var videos: [VideoItem] = []
-        videos.reserveCapacity(localIdentifiers.count)
-
-        for (idx, id) in localIdentifiers.enumerated() {
-            if let asset = assetMap[id] {
-                videos.append(VideoItem(
-                    assetID: asset.localIdentifier,
-                    fileName: asset.localIdentifier,
-                    asset: asset,
-                    duration: asset.duration,
-                    resolution: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
-                    createdAt: asset.creationDate ?? Date()
-                ))
-            }
-            status = .loadingAssets(current: idx + 1, total: localIdentifiers.count)
-        }
-
-        currentVideos = videos
-
-        guard videos.count >= 2 else {
-            status = .failed(videos.isEmpty ? "没有读取到所选视频，请重新选择" : "至少选择 2 个视频才能进行去重")
-            return
-        }
-
-        await finishScan(videos: videos, settings: settings)
-    }
-
+    // MARK: - 共用处理管线
     /// 哈希 → 水印 → 去重 → 结果（各来源共用）
     private func finishScan(videos input: [VideoItem], settings: AppSettings) async {
         var videos = input
@@ -139,61 +94,69 @@ final class VideoScanner: ObservableObject {
 
         currentVideos = videos
         lastSummary = summary
-        status = .completed(summary)
+        status = cancelRequested ? .idle : .completed(summary)
     }
 
-    // MARK: - 文件 URL 来源（"文件"App 导入）
+    // MARK: - 文件 URL 来源（相册挑选 / "文件"App 导入，统一走这里）
 
     func scanFromFiles(urls: [URL], settings: AppSettings) async {
+        cancelRequested = false
         status = .loadingAssets(current: 0, total: urls.count)
 
         var videos: [VideoItem] = []
         videos.reserveCapacity(urls.count)
+        var skipped = 0
 
         for (idx, url) in urls.enumerated() {
+            if cancelRequested { status = .idle; return }
+
+            // iOS 沙盒外文件必须开启安全作用域，否则读到的时长/轨道全是空的
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
             let asset = AVURLAsset(url: url)
             let duration = CMTimeGetSeconds(asset.duration)
             let track = asset.tracks(withMediaType: .video).first
-            let resolution = track?.naturalSize ?? .zero
+
+            guard let track, duration > 0 else {
+                skipped += 1
+                status = .loadingAssets(current: idx + 1, total: urls.count)
+                continue
+            }
 
             let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
             let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
             let createdAt = (attrs?[.creationDate] as? Date) ?? Date()
 
-            let v = VideoItem(
+            videos.append(VideoItem(
                 assetID: url.path,
                 fileName: url.lastPathComponent,
                 fileURL: url,
                 duration: duration,
-                resolution: resolution,
+                resolution: track.naturalSize,
                 fileSize: size,
                 createdAt: createdAt
-            )
-            videos.append(v)
+            ))
             status = .loadingAssets(current: idx + 1, total: urls.count)
         }
 
         currentVideos = videos
 
-        let samplingStrategy = mapSampling(settings.frameSamplingStrategy, count: settings.framesPerVideo)
-        videos = await computeHashes(videos: videos, strategy: samplingStrategy)
-
-        if settings.autoDetectWatermark {
-            videos = await detectWatermarks(videos: videos)
+        guard videos.count >= 2 else {
+            if videos.isEmpty {
+                status = .failed("没有读到可解析的视频，请确认是视频文件且未损坏")
+            } else {
+                status = .failed("至少需要 2 个有效视频才能去重（有效 \(videos.count) 个，跳过 \(skipped) 个）")
+            }
+            return
         }
 
-        let summary = await dedupEngine.deduplicate(
-            videos: videos,
-            threshold: settings.similarityThreshold,
-            strategy: settings.keepStrategy,
-            progress: { [weak self] p, t in
-                Task { @MainActor in self?.status = .deduplicating(pairsProcessed: p, totalPairs: t) }
-            }
-        )
+        await finishScan(videos: videos, settings: settings)
+    }
 
-        currentVideos = videos
-        lastSummary = summary
-        status = .completed(summary)
+    /// 取消当前任务
+    func cancel() {
+        cancelRequested = true
     }
 
     // MARK: - 辅助方法
@@ -210,6 +173,7 @@ final class VideoScanner: ObservableObject {
     private func computeHashes(videos: [VideoItem], strategy: FrameSamplingStrategy) async -> [VideoItem] {
         var results = videos
         for (idx, video) in videos.enumerated() {
+            if cancelRequested { break }
             status = .hashing(current: idx + 1, total: videos.count, videoName: video.fileName)
             results[idx].processingStatus = .hashing
             do {
@@ -312,5 +276,9 @@ final class VideoScanner: ObservableObject {
     /// 对外报告失败（供视图层调用）
     func reportFailure(_ message: String) {
         status = .failed(message)
+    }
+
+    func dismissError() {
+        if case .failed = status { status = .idle }
     }
 }
