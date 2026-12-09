@@ -27,6 +27,7 @@ struct HomeView: View {
                     VStack(spacing: 28) {
                         headerSection
                         actionButtons
+                        statusSection
                         recentResultsSection
                         statsSection
                     }
@@ -55,7 +56,9 @@ struct HomeView: View {
                     switch result {
                     case .success(let urls):
                         await scanner.scanFromFiles(urls: urls, settings: settings)
-                        showResults = true
+                        if case .completed = scanner.status {
+                            showResults = true
+                        }
                     case .failure(let err):
                         scanner.reportFailure(err.localizedDescription)
                     }
@@ -132,10 +135,16 @@ struct HomeView: View {
             .disabled(scanner.status.isRunning)
             .onChange(of: photoPickerItems) { newItems in
                 guard !newItems.isEmpty else { return }
-                let ids = newItems.compactMap { $0.itemIdentifier }
+                let items = newItems
                 photoPickerItems = []
                 Task { @MainActor in
-                    await scanner.scanSelectedAssets(localIdentifiers: ids, settings: settings)
+                    // 先把所选视频拷进沙盒（无需相册权限），再统一走文件管线
+                    let urls = await VideoImporter.importPickedVideos(items)
+                    guard !urls.isEmpty else {
+                        scanner.reportFailure("导入失败：无法读取所选视频，请换几个再试")
+                        return
+                    }
+                    await scanner.scanFromFiles(urls: urls, settings: settings)
                     if case .completed = scanner.status {
                         showResults = true
                     }
@@ -197,6 +206,53 @@ struct HomeView: View {
                     )
                 }
             }
+        }
+    }
+
+    // MARK: - 运行状态 / 错误提示（之前缺失，导致"点了没反应"）
+
+    @ViewBuilder
+    private var statusSection: some View {
+        if scanner.status.isRunning {
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(.purple)
+                    Text(scanner.status.description)
+                        .font(.subheadline)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("取消") { scanner.cancel() }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView(value: scanner.status.progress)
+                    .tint(.purple)
+            }
+            .padding()
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.white.opacity(0.08))
+            )
+        } else if case .failed(let message) = scanner.status {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("这次没有跑起来", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("知道了") { scanner.dismissError() }
+                        .font(.caption)
+                }
+            }
+            .padding()
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.orange.opacity(0.12))
+            )
         }
     }
 
