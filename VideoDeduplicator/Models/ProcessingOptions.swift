@@ -17,7 +17,7 @@ enum DedupPreset: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .light:    return "改动小 · 画质最好"
-        case .standard: return "镜像+裁剪+调色+变速"
+        case .standard: return "裁剪+噪点+变速 · 不翻字"
         case .deep:     return "全维度扰动 · 差异最大"
         }
     }
@@ -26,17 +26,19 @@ enum DedupPreset: String, CaseIterable, Identifiable {
 /// 一路指纹扰动参数
 struct ProcessingOptions {
     // 画面
-    var mirror: Bool = true          // 水平镜像
-    var cropScale: Double = 1.06     // 中心裁剪倍率（>1 表示裁掉边缘）
+    var mirror: Bool = false         // 水平镜像（默认关：会把字幕/水印文字翻反）
+    var cropScale: Double = 1.08     // 裁剪倍率（>1 表示裁掉边缘）
+    var cropOffsetX: Double = 0      // 裁剪窗口水平偏移（-1~1，随机构图）
+    var cropOffsetY: Double = 0      // 裁剪窗口垂直偏移
     var rotateDegrees: Double = 0.0  // 微旋转
     var brightness: Double = 0.02
     var contrast: Double = 1.04
     var saturation: Double = 1.06
-    var noise: Double = 0.02         // 噪点透明度
+    var noise: Double = 0.025        // 噪点透明度
     var blurCanvas: Bool = false     // 模糊画布（横屏素材转竖屏）
 
     // 音频 / 时序
-    var speed: Double = 1.03         // 整体变速，音画时序同时改变
+    var speed: Double = 1.04         // 整体变速，音画时序同时改变
     var trimHead: Double = 0.25      // 去头（秒）
     var trimTail: Double = 0.25      // 去尾（秒）
 
@@ -62,14 +64,13 @@ struct ProcessingOptions {
         case .standard:
             break // 默认值即标准
         case .deep:
-            o.mirror = true
-            o.cropScale = 1.10
-            o.rotateDegrees = 1.2
+            o.cropScale = 1.12
+            o.rotateDegrees = 0.8
             o.brightness = 0.035
             o.contrast = 1.08
             o.saturation = 1.12
-            o.noise = 0.035
-            o.speed = 1.06
+            o.noise = 0.04
+            o.speed = 1.07
             o.trimHead = 0.5
             o.trimTail = 0.5
             o.bitrateMbps = 5.0
@@ -82,7 +83,9 @@ struct ProcessingOptions {
     func randomized() -> ProcessingOptions {
         var o = self
         o.cropScale += Double.random(in: -0.008...0.02)
-        o.rotateDegrees += Double.random(in: -0.4...0.4)
+        o.cropOffsetX = Double.random(in: -0.7...0.7)
+        o.cropOffsetY = Double.random(in: -0.7...0.7)
+        o.rotateDegrees += Double.random(in: -0.3...0.3)
         o.brightness += Double.random(in: -0.008...0.008)
         o.contrast += Double.random(in: -0.01...0.01)
         o.saturation += Double.random(in: -0.02...0.02)
