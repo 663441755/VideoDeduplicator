@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var showFiles = false
     @State private var showAdvanced = false
     @State private var showShare = false
+    @State private var previewJob: ProcessingJob?
 
     private var busy: Bool { queue.isProcessing || queue.isImporting }
 
@@ -43,6 +44,10 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showShare) {
                 ShareSheet(items: queue.outputURLs)
+            }
+            .sheet(item: $previewJob) { job in
+                PreviewView(job: job)
+                    .environmentObject(queue)
             }
             .fileImporter(
                 isPresented: $showFiles,
@@ -203,6 +208,10 @@ struct HomeView: View {
                         Text(job.statusText)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                        if job.status == .done {
+                            Image(systemName: "play.circle.fill")
+                                .foregroundStyle(.purple)
+                        }
                     }
                     if job.status == .running {
                         ProgressView(value: job.progress).tint(.purple)
@@ -210,6 +219,10 @@ struct HomeView: View {
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.04)))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if job.status == .done { previewJob = job }
+                }
             }
         }
     }
