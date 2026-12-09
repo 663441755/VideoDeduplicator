@@ -139,7 +139,7 @@ struct HomeView: View {
                 photoPickerItems = []
                 Task { @MainActor in
                     // 先把所选视频拷进沙盒（无需相册权限），再统一走文件管线
-                    let urls = await VideoImporter.importPickedVideos(items)
+                    let urls = await PickedVideoImporter.importPickedVideos(items)
                     guard !urls.isEmpty else {
                         scanner.reportFailure("导入失败：无法读取所选视频，请换几个再试")
                         return
@@ -218,7 +218,7 @@ struct HomeView: View {
                 HStack(spacing: 8) {
                     ProgressView()
                         .tint(.purple)
-                    Text(scanner.status.description)
+                    Text(scanner.status.progressText)
                         .font(.subheadline)
                         .lineLimit(2)
                     Spacer()
@@ -356,5 +356,41 @@ extension AppSettings.FrameSampling {
         case .keyframes:  return "关键帧"
         case .perceptual: return "感知采样"
         }
+    }
+}
+
+// MARK: - 相册选择结果落地（不需要相册读取权限）
+
+/// 系统 PhotosPicker 本身就代表用户授权了这几条素材，
+/// 所以直接拷贝成沙盒文件，避免走 PHAsset 时被权限静默卡死。
+private enum PickedVideoImporter {
+
+    static func importPickedVideos(_ items: [PhotosPickerItem]) async -> [URL] {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("PickedVideos", isDirectory: true)
+
+        // 每次导入前清空，避免上次残留被重复算进去
+        try? fm.removeItem(at: dir)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var urls: [URL] = []
+        urls.reserveCapacity(items.count)
+
+        for (index, item) in items.enumerated() {
+            do {
+                guard let temp = try await item.loadFileRepresentation(
+                    typeIdentifier: UTType.movie.identifier
+                ) else { continue }
+
+                // 系统临时文件随时会被回收，必须立刻拷走
+                let ext = temp.pathExtension.isEmpty ? "mov" : temp.pathExtension
+                let dest = dir.appendingPathComponent(String(format: "%03d", index) + "." + ext)
+                try fm.copyItem(at: temp, to: dest)
+                urls.append(dest)
+            } catch {
+                continue
+            }
+        }
+        return urls
     }
 }
